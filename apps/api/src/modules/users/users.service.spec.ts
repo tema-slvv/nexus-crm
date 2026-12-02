@@ -1,0 +1,150 @@
+import { Test, type TestingModule } from '@nestjs/testing';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaService } from '../../database/prisma.service.js';
+import { UsersService } from './users.service.js';
+
+describe('UsersService', () => {
+  let service: UsersService;
+
+  const prismaMock = {
+    user: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+    },
+  };
+
+  const mockUser = {
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    email: 'user@example.com',
+    firstName: 'John',
+    lastName: 'Doe',
+    avatarUrl: null,
+    platformRole: 'USER',
+    emailVerifiedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        {
+          provide: PrismaService,
+          useValue: prismaMock,
+        },
+      ],
+    }).compile();
+
+    service = module.get<UsersService>(UsersService);
+  });
+
+  describe('findById', () => {
+    it('should return a user by id', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(mockUser);
+
+      const result = await service.findById(mockUser.id);
+
+      expect(result).toEqual(mockUser);
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          id: mockUser.id,
+        },
+        omit: {
+          passwordHash: true,
+        },
+      });
+    });
+
+    it('should return null if user does not exist', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      const result = await service.findById(mockUser.id);
+
+      expect(result).toBeNull();
+    });
+  });
+
+  describe('findByEmail', () => {
+    it('should find a user using normalized email', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(mockUser);
+
+      const result = await service.findByEmail('  USER@EXAMPLE.COM  ');
+
+      expect(result).toEqual(mockUser);
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          email: 'user@example.com',
+        },
+        omit: {
+          passwordHash: true,
+        },
+      });
+    });
+
+    it('should return null if user does not exist', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      const result = await service.findByEmail('unknown@example.com');
+
+      expect(result).toBeNull();
+    });
+  });
+
+  describe('create', () => {
+    it('should create a user with normalized email', async () => {
+      prismaMock.user.create.mockResolvedValue(mockUser);
+
+      const result = await service.create({
+        email: '  USER@EXAMPLE.COM  ',
+        firstName: 'John',
+        lastName: 'Doe',
+        passwordHash: 'fake-password-hash',
+      });
+
+      expect(result).toEqual(mockUser);
+
+      expect(prismaMock.user.create).toHaveBeenCalledExactlyOnceWith({
+        data: {
+          email: 'user@example.com',
+          firstName: 'John',
+          lastName: 'Doe',
+          passwordHash: 'fake-password-hash',
+        },
+        omit: {
+          passwordHash: true,
+        },
+      });
+    });
+
+    it('should ignore unexpected input fields', async () => {
+      prismaMock.user.create.mockResolvedValue(mockUser);
+
+      const input = {
+        email: 'user@example.com',
+        firstName: 'John',
+        lastName: 'Doe',
+        passwordHash: 'fake-password-hash',
+        platformRole: 'SUPER_ADMIN',
+      };
+
+      await service.create(input);
+
+      expect(prismaMock.user.create).toHaveBeenCalledExactlyOnceWith({
+        data: {
+          email: 'user@example.com',
+          firstName: 'John',
+          lastName: 'Doe',
+          passwordHash: 'fake-password-hash',
+        },
+        omit: {
+          passwordHash: true,
+        },
+      });
+    });
+  });
+});

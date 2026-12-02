@@ -29,14 +29,21 @@ enum MembershipStatus {
   SUSPENDED
 }
 
+enum AuthProvider {
+  GOOGLE
+}
+
 model User {
   id              String       @id @default(uuid()) @db.Uuid
   email           String       @unique
   firstName       String
   lastName        String
-  passwordHash    String
+  avatarUrl       String?
+  passwordHash    String?
   platformRole    PlatformRole @default(USER)
   emailVerifiedAt DateTime?
+
+  authAccounts AuthAccount[]
 
   memberships OrganizationMember[]
 
@@ -73,4 +80,19 @@ model OrganizationMember {
   @@unique([userId, organizationId])
   @@index([organizationId, status])
   @@index([userId, status])
+}
+
+model AuthAccount {
+  id                String       @id @default(uuid()) @db.Uuid
+  userId            String       @db.Uuid
+  provider          AuthProvider
+  providerAccountId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
 }
