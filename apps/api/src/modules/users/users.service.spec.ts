@@ -2,6 +2,8 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../database/prisma.service.js';
 import { UsersService } from './users.service.js';
+import { ConflictException } from '@nestjs/common';
+import { Prisma } from '../../../generated/prisma/client.js';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -145,6 +147,42 @@ describe('UsersService', () => {
           passwordHash: true,
         },
       });
+    });
+
+    it('should throw ConflictException when email already exists', async () => {
+      const error = new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed',
+        {
+          code: 'P2002',
+          clientVersion: '7.10.1',
+        },
+      );
+
+      prismaMock.user.create.mockRejectedValue(error);
+
+      await expect(
+        service.create({
+          email: 'user@example.com',
+          firstName: 'John',
+          lastName: 'Doe',
+          passwordHash: 'fake-password-hash',
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('should propagate unexpected database errors', async () => {
+      const error = new Error('Database connection failed');
+
+      prismaMock.user.create.mockRejectedValue(error);
+
+      await expect(
+        service.create({
+          email: 'user@example.com',
+          firstName: 'John',
+          lastName: 'Doe',
+          passwordHash: 'fake-password-hash',
+        }),
+      ).rejects.toBe(error);
     });
   });
 });

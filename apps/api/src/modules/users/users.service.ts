@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { CreateUserInput } from './types/create-user.type.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 
 @Injectable()
 export class UsersService {
@@ -27,16 +28,27 @@ export class UsersService {
   }
 
   async create(input: CreateUserInput) {
-    return this.prisma.user.create({
-      data: {
-        email: input.email.trim().toLowerCase(),
-        firstName: input.firstName,
-        lastName: input.lastName,
-        passwordHash: input.passwordHash,
-      },
-      omit: {
-        passwordHash: true,
-      },
-    });
+    try {
+      return await this.prisma.user.create({
+        data: {
+          email: input.email.trim().toLowerCase(),
+          firstName: input.firstName,
+          lastName: input.lastName,
+          passwordHash: input.passwordHash,
+        },
+        omit: {
+          passwordHash: true,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('User with this email already exists');
+      }
+
+      throw error;
+    }
   }
 }
