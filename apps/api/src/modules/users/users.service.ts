@@ -27,6 +27,18 @@ export class UsersService {
     });
   }
 
+  async findCredentialsByEmail(email: string) {
+    return this.prisma.user.findUnique({
+      where: {
+        email: email.trim().toLowerCase(),
+      },
+      select: {
+        id: true,
+        passwordHash: true,
+      },
+    });
+  }
+
   async create(input: CreateUserInput) {
     try {
       return await this.prisma.user.create({

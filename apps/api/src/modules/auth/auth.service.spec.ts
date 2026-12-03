@@ -4,16 +4,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsersService } from '../users/users.service.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
+import { UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 
 describe('AuthService', () => {
   let service: AuthService;
 
   const usersMock = {
     create: vi.fn(),
+    findCredentialsByEmail: vi.fn(),
   };
 
   const passwordMock = {
     hash: vi.fn(),
+    verifyForLogin: vi.fn(),
+  };
+
+  const jwtMock = {
+    signAsync: vi.fn(),
   };
 
   const registerDto = {
@@ -48,6 +56,10 @@ describe('AuthService', () => {
         {
           provide: PasswordService,
           useValue: passwordMock,
+        },
+        {
+          provide: JwtService,
+          useValue: jwtMock,
         },
       ],
     }).compile();
@@ -103,5 +115,91 @@ describe('AuthService', () => {
     await expect(service.register(registerDto)).rejects.toBeInstanceOf(
       ConflictException,
     );
+  });
+  describe('login', () => {
+    const loginDto = {
+      email: 'user@example.com',
+      password: 'TestPassword123456',
+    };
+
+    it('should authenticate a user and return an access token', async () => {
+      usersMock.findCredentialsByEmail.mockResolvedValue({
+        id: mockUser.id,
+        passwordHash: 'fake-password-hash',
+      });
+
+      passwordMock.verifyForLogin.mockResolvedValue(true);
+      jwtMock.signAsync.mockResolvedValue('fake-access-token');
+
+      const result = await service.login(loginDto);
+
+      expect(usersMock.findCredentialsByEmail).toHaveBeenCalledExactlyOnceWith(
+        loginDto.email,
+      );
+
+      expect(passwordMock.verifyForLogin).toHaveBeenCalledExactlyOnceWith(
+        loginDto.password,
+        'fake-password-hash',
+      );
+
+      expect(jwtMock.signAsync).toHaveBeenCalledExactlyOnceWith({
+        sub: mockUser.id,
+      });
+
+      expect(result).toEqual({
+        accessToken: 'fake-access-token',
+      });
+    });
+
+    it('should reject an incorrect password', async () => {
+      usersMock.findCredentialsByEmail.mockResolvedValue({
+        id: mockUser.id,
+        passwordHash: 'fake-password-hash',
+      });
+
+      passwordMock.verifyForLogin.mockResolvedValue(false);
+
+      await expect(service.login(loginDto)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('should reject a nonexistent user', async () => {
+      usersMock.findCredentialsByEmail.mockResolvedValue(null);
+      passwordMock.verifyForLogin.mockResolvedValue(false);
+
+      await expect(service.login(loginDto)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(passwordMock.verifyForLogin).toHaveBeenCalledExactlyOnceWith(
+        loginDto.password,
+        null,
+      );
+
+      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('should reject password login for an OAuth-only user', async () => {
+      usersMock.findCredentialsByEmail.mockResolvedValue({
+        id: mockUser.id,
+        passwordHash: null,
+      });
+
+      passwordMock.verifyForLogin.mockResolvedValue(false);
+
+      await expect(service.login(loginDto)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(passwordMock.verifyForLogin).toHaveBeenCalledExactlyOnceWith(
+        loginDto.password,
+        null,
+      );
+
+      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+    });
   });
 });

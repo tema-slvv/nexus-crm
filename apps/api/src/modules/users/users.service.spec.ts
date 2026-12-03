@@ -185,4 +185,37 @@ describe('UsersService', () => {
       ).rejects.toBe(error);
     });
   });
+
+  describe('findCredentialsByEmail', () => {
+    it('should return credentials using normalized email', async () => {
+      const credentials = {
+        id: mockUser.id,
+        passwordHash: 'fake-password-hash',
+      };
+
+      prismaMock.user.findUnique.mockResolvedValue(credentials);
+
+      const result = await service.findCredentialsByEmail(' USER@EXAMPLE.COM ');
+
+      expect(result).toEqual(credentials);
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          email: 'user@example.com',
+        },
+        select: {
+          id: true,
+          passwordHash: true,
+        },
+      });
+    });
+
+    it('should return null if user does not exist', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.findCredentialsByEmail('unknown@example.com'),
+      ).resolves.toBeNull();
+    });
+  });
 });

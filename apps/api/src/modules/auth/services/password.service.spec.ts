@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { PasswordService } from './password.service.js';
 
-describe('PasswordService', () => {
-  const service = new PasswordService();
-  const password = 'TestPassword123456';
+const service = new PasswordService();
+const password = 'TestPassword123456';
 
+describe('PasswordService', () => {
   it('should hash a password using Argon2id', async () => {
     const hash = await service.hash(password);
 
@@ -33,5 +33,19 @@ describe('PasswordService', () => {
     const secondHash = await service.hash(password);
 
     expect(firstHash).not.toBe(secondHash);
+  });
+});
+
+describe('verifyForLogin', () => {
+  it('should verify an existing password hash', async () => {
+    const hash = await service.hash(password);
+
+    await expect(service.verifyForLogin(password, hash)).resolves.toBe(true);
+  });
+
+  it('should reject login when password hash is missing', async () => {
+    await service.onModuleInit();
+
+    await expect(service.verifyForLogin(password, null)).resolves.toBe(false);
   });
 });
