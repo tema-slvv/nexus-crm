@@ -16,7 +16,7 @@ export class LoginDto {
   email!: string;
 
   @ApiProperty({
-    example: 'TestPassword123456',
+    example: 'TestPassword123',
     format: 'password',
     minLength: 1,
     maxLength: 128,

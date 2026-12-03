@@ -3,9 +3,9 @@ import { PasswordService } from './services/password.service.js';
 import type { RegisterDto } from './dto/register.dto.js';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-
 import type { LoginDto } from './dto/login.dto.js';
 import type { LoginResponseDto } from './dto/login-response.dto.js';
+import type { UserProfileDto } from './dto/user-profile.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -25,15 +25,7 @@ export class AuthService {
       passwordHash,
     });
 
-    return {
-      id: user.id,
-      email: user.email,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      avatarUrl: user.avatarUrl,
-      emailVerifiedAt: user.emailVerifiedAt,
-      createdAt: user.createdAt,
-    };
+    return this.toUserProfile(user);
   }
 
   async login(dto: LoginDto): Promise<LoginResponseDto> {
@@ -54,6 +46,28 @@ export class AuthService {
 
     return {
       accessToken,
+    };
+  }
+
+  async getMe(userId: string): Promise<UserProfileDto> {
+    const user = await this.usersService.findById(userId);
+
+    if (!user) {
+      throw new UnauthorizedException('User account no longer exists');
+    }
+
+    return this.toUserProfile(user);
+  }
+
+  private toUserProfile(user: UserProfileDto): UserProfileDto {
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      avatarUrl: user.avatarUrl,
+      emailVerifiedAt: user.emailVerifiedAt,
+      createdAt: user.createdAt,
     };
   }
 }

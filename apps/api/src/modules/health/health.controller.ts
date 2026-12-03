@@ -1,12 +1,14 @@
 import { Controller, Get } from '@nestjs/common';
 import { HealthService } from './health.service.js';
-import { ApiTags, ApiOperation, ApiOkResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOkResponse } from '@nestjs/swagger';
+import { Public } from '../auth/decorators/public.decorator.js';
 
 @ApiTags('Health')
 @Controller('health')
 export class HealthController {
   constructor(private readonly healthService: HealthService) {}
 
+  @Public()
   @ApiOkResponse({
     description: 'API is running',
     schema: {
