@@ -44,6 +44,8 @@ export class JwtAuthGuard implements CanActivate {
         !payload ||
         typeof payload.sub !== 'string' ||
         !isUUID(payload.sub) ||
+        typeof payload.sid !== 'string' ||
+        !isUUID(payload.sid) ||
         typeof payload.exp !== 'number' ||
         !Number.isFinite(payload.exp)
       ) {
@@ -52,6 +54,7 @@ export class JwtAuthGuard implements CanActivate {
 
       request.user = {
         userId: payload.sub,
+        sessionId: payload.sid,
       };
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');

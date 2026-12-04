@@ -5,7 +5,7 @@ import { UsersService } from '../users/users.service.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 import { UnauthorizedException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { SessionService } from './services/session.service.js';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -20,8 +20,8 @@ describe('AuthService', () => {
     verifyForLogin: vi.fn(),
   };
 
-  const jwtMock = {
-    signAsync: vi.fn(),
+  const sessionMock = {
+    create: vi.fn(),
   };
 
   const registerDto = {
@@ -58,8 +58,8 @@ describe('AuthService', () => {
           useValue: passwordMock,
         },
         {
-          provide: JwtService,
-          useValue: jwtMock,
+          provide: SessionService,
+          useValue: sessionMock,
         },
       ],
     }).compile();
@@ -122,14 +122,18 @@ describe('AuthService', () => {
       password: 'TestPassword123456',
     };
 
-    it('should authenticate a user and return an access token', async () => {
+    it('should authenticate a user and create a session', async () => {
       usersMock.findCredentialsByEmail.mockResolvedValue({
         id: mockUser.id,
         passwordHash: 'fake-password-hash',
       });
 
       passwordMock.verifyForLogin.mockResolvedValue(true);
-      jwtMock.signAsync.mockResolvedValue('fake-access-token');
+
+      sessionMock.create.mockResolvedValue({
+        accessToken: 'fake-access-token',
+        refreshToken: 'fake-refresh-token',
+      });
 
       const result = await service.login(loginDto);
 
@@ -142,12 +146,11 @@ describe('AuthService', () => {
         'fake-password-hash',
       );
 
-      expect(jwtMock.signAsync).toHaveBeenCalledExactlyOnceWith({
-        sub: mockUser.id,
-      });
+      expect(sessionMock.create).toHaveBeenCalledExactlyOnceWith(mockUser.id);
 
       expect(result).toEqual({
         accessToken: 'fake-access-token',
+        refreshToken: 'fake-refresh-token',
       });
     });
 
@@ -163,7 +166,7 @@ describe('AuthService', () => {
         UnauthorizedException,
       );
 
-      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+      expect(sessionMock.create).not.toHaveBeenCalled();
     });
 
     it('should reject a nonexistent user', async () => {
@@ -179,7 +182,7 @@ describe('AuthService', () => {
         null,
       );
 
-      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+      expect(sessionMock.create).not.toHaveBeenCalled();
     });
 
     it('should reject password login for an OAuth-only user', async () => {
@@ -199,7 +202,7 @@ describe('AuthService', () => {
         null,
       );
 
-      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+      expect(sessionMock.create).not.toHaveBeenCalled();
     });
   });
 });

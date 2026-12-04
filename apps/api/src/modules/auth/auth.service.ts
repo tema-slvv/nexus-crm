@@ -2,7 +2,7 @@ import { UsersService } from '../users/users.service.js';
 import { PasswordService } from './services/password.service.js';
 import type { RegisterDto } from './dto/register.dto.js';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { SessionService } from './services/session.service.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { LoginResponseDto } from './dto/login-response.dto.js';
 import type { UserProfileDto } from './dto/user-profile.dto.js';
@@ -12,7 +12,7 @@ export class AuthService {
   constructor(
     private readonly usersService: UsersService,
     private readonly passwordService: PasswordService,
-    private readonly jwtService: JwtService,
+    private readonly sessionService: SessionService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -40,13 +40,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const accessToken = await this.jwtService.signAsync({
-      sub: user.id,
-    });
-
-    return {
-      accessToken,
-    };
+    return this.sessionService.create(user.id);
   }
 
   async getMe(userId: string): Promise<UserProfileDto> {

@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule, type JwtModuleOptions } from '@nestjs/jwt';
-
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { ACCESS_TOKEN_TTL_SECONDS } from './constants/auth.constants.js';
+import { SessionService } from './services/session.service.js';
 
 @Module({
   imports: [
@@ -28,7 +29,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 
           signOptions: {
             algorithm: 'HS256',
-            expiresIn: '15m',
+            expiresIn: ACCESS_TOKEN_TTL_SECONDS,
             issuer: 'nexus-crm-api',
             audience: 'nexus-crm',
           },
@@ -46,6 +47,7 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
   providers: [
     AuthService,
     PasswordService,
+    SessionService,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

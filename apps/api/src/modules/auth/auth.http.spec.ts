@@ -17,6 +17,9 @@ import { HealthModule } from '../health/health.module.js';
 import { UsersService } from '../users/users.service.js';
 import { AuthModule } from './auth.module.js';
 import { PasswordService } from './services/password.service.js';
+import { DatabaseModule } from '../../database/database.module.js';
+import { PrismaService } from '../../database/prisma.service.js';
+import { createHash } from 'node:crypto';
 
 describe('Authentication HTTP', () => {
   let app: INestApplication;
@@ -47,6 +50,14 @@ describe('Authentication HTTP', () => {
     verifyForLogin: vi.fn(),
   };
 
+  const prismaMock = {
+    session: {
+      create: vi.fn(),
+    },
+  };
+
+  const sessionId = '660e8400-e29b-41d4-a716-446655440000';
+
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       imports: [
@@ -54,6 +65,7 @@ describe('Authentication HTTP', () => {
           isGlobal: true,
           ignoreEnvFile: true,
         }),
+        DatabaseModule,
         AuthModule,
         HealthModule,
       ],
@@ -66,6 +78,8 @@ describe('Authentication HTTP', () => {
       .useValue(usersMock)
       .overrideProvider(PasswordService)
       .useValue(passwordMock)
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
       .compile();
 
     app = module.createNestApplication();
@@ -87,6 +101,9 @@ describe('Authentication HTTP', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    prismaMock.session.create.mockResolvedValue({
+      id: sessionId,
+    });
 
     usersMock.findById.mockResolvedValue(mockUser);
     usersMock.create.mockResolvedValue(mockUser);
@@ -129,6 +146,25 @@ describe('Authentication HTTP', () => {
       })
       .expect(200);
 
+    expect(loginResponse.headers['cache-control']).toBe('no-store');
+
+    expect(loginResponse.body.refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    const [query] = prismaMock.session.create.mock.calls[0]!;
+
+    expect(query.data.refreshTokens.create.tokenHash).toBe(
+      createHash('sha256')
+        .update(loginResponse.body.refreshToken)
+        .digest('hex'),
+    );
+
+    const payload = await jwtService.verifyAsync(
+      loginResponse.body.accessToken,
+    );
+
+    expect(payload.sub).toBe(mockUser.id);
+    expect(payload.sid).toBe(query.data.id);
+
     const token = loginResponse.body.accessToken;
 
     const response = await request(app.getHttpServer())
@@ -160,7 +196,7 @@ describe('Authentication HTTP', () => {
 
   it('should reject tokens with an invalid signature', async () => {
     const token = await jwtService.signAsync(
-      { sub: mockUser.id },
+      { sub: mockUser.id, sid: sessionId },
       { secret: 'b'.repeat(64) },
     );
 
@@ -172,7 +208,7 @@ describe('Authentication HTTP', () => {
 
   it('should reject expired tokens', async () => {
     const token = await jwtService.signAsync(
-      { sub: mockUser.id },
+      { sub: mockUser.id, sid: sessionId },
       { expiresIn: -1 },
     );
 
@@ -184,7 +220,7 @@ describe('Authentication HTTP', () => {
 
   it('should reject tokens with an invalid issuer', async () => {
     const token = await jwtService.signAsync(
-      { sub: mockUser.id },
+      { sub: mockUser.id, sid: sessionId },
       { issuer: 'another-api' },
     );
 
@@ -196,7 +232,7 @@ describe('Authentication HTTP', () => {
 
   it('should reject tokens with an invalid audience', async () => {
     const token = await jwtService.signAsync(
-      { sub: mockUser.id },
+      { sub: mockUser.id, sid: sessionId },
       { audience: 'another-app' },
     );
 
@@ -209,6 +245,7 @@ describe('Authentication HTTP', () => {
   it('should reject tokens with an invalid subject', async () => {
     const token = await jwtService.signAsync({
       sub: 'invalid-user-id',
+      sid: sessionId,
     });
 
     await request(app.getHttpServer())
@@ -229,6 +266,7 @@ describe('Authentication HTTP', () => {
 
     const token = await signer.signAsync({
       sub: mockUser.id,
+      sid: sessionId,
     });
 
     await request(app.getHttpServer())
@@ -240,6 +278,18 @@ describe('Authentication HTTP', () => {
   it('should reject deleted user accounts', async () => {
     usersMock.findById.mockResolvedValueOnce(null);
 
+    const token = await jwtService.signAsync({
+      sub: mockUser.id,
+      sid: sessionId,
+    });
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+  });
+
+  it('should reject tokens without a session id', async () => {
     const token = await jwtService.signAsync({
       sub: mockUser.id,
     });
