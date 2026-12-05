@@ -53,6 +53,10 @@ export class AuthService {
     return this.toUserProfile(user);
   }
 
+  async refresh(refreshToken: string): Promise<LoginResponseDto> {
+    return this.sessionService.refresh(refreshToken);
+  }
+
   private toUserProfile(user: UserProfileDto): UserProfileDto {
     return {
       id: user.id,

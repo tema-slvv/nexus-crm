@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { SESSION_TTL_SECONDS } from '../constants/auth.constants.js';
 import { SessionService } from './session.service.js';
+import { UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '../../../../generated/prisma/client.js';
+import { hashRefreshToken } from '../utils/refresh-token.util.js';
 
 describe('SessionService', () => {
   let service: SessionService;
@@ -13,7 +16,17 @@ describe('SessionService', () => {
   const userId = '550e8400-e29b-41d4-a716-446655440000';
 
   const prismaMock = {
+    $transaction: vi.fn(),
+
     session: {
+      create: vi.fn(),
+      update: vi.fn(),
+      findFirst: vi.fn(),
+    },
+
+    refreshToken: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
       create: vi.fn(),
     },
   };
@@ -24,6 +37,10 @@ describe('SessionService', () => {
 
   beforeEach(async () => {
     vi.resetAllMocks();
+
+    prismaMock.$transaction.mockImplementation(async (callback) =>
+      callback(prismaMock),
+    );
 
     const module = await Test.createTestingModule({
       providers: [
@@ -120,5 +137,164 @@ describe('SessionService', () => {
     prismaMock.session.create.mockRejectedValue(error);
 
     await expect(service.create(userId)).rejects.toBe(error);
+  });
+
+  describe('refresh', () => {
+    const sessionId = '660e8400-e29b-41d4-a716-446655440000';
+
+    const tokenId = '770e8400-e29b-41d4-a716-446655440000';
+
+    const refreshToken = 'a'.repeat(43);
+
+    const createToken = () => ({
+      id: tokenId,
+      usedAt: null,
+      session: {
+        id: sessionId,
+        userId,
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
+    beforeEach(() => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue(createToken());
+    });
+
+    it('should rotate a valid refresh token', async () => {
+      const result = await service.refresh(refreshToken);
+
+      expect(result.accessToken).toBe('fake-access-token');
+      expect(result.refreshToken).not.toBe(refreshToken);
+
+      expect(prismaMock.refreshToken.update).toHaveBeenCalledExactlyOnceWith({
+        where: { id: tokenId },
+        data: {
+          usedAt: expect.any(Date),
+        },
+      });
+
+      expect(prismaMock.refreshToken.create).toHaveBeenCalledExactlyOnceWith({
+        data: {
+          sessionId,
+          tokenHash: hashRefreshToken(result.refreshToken),
+        },
+      });
+
+      expect(jwtMock.signAsync).toHaveBeenCalledExactlyOnceWith({
+        sub: userId,
+        sid: sessionId,
+      });
+
+      expect(prismaMock.$transaction).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Function),
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    });
+
+    it('should reject an unknown refresh token', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue(null);
+
+      await expect(service.refresh(refreshToken)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('should revoke the session when a token is reused', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue({
+        ...createToken(),
+        usedAt: new Date(),
+      });
+
+      await expect(service.refresh(refreshToken)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(prismaMock.session.update).toHaveBeenCalledExactlyOnceWith({
+        where: { id: sessionId },
+        data: {
+          revokedAt: expect.any(Date),
+        },
+      });
+
+      expect(jwtMock.signAsync).not.toHaveBeenCalled();
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('should reject a revoked session', async () => {
+      const token = createToken();
+
+      prismaMock.refreshToken.findUnique.mockResolvedValue({
+        ...token,
+        session: {
+          ...token.session,
+          revokedAt: new Date(),
+        },
+      });
+
+      await expect(service.refresh(refreshToken)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('should reject an expired session', async () => {
+      const token = createToken();
+
+      prismaMock.refreshToken.findUnique.mockResolvedValue({
+        ...token,
+        session: {
+          ...token.session,
+          expiresAt: new Date(Date.now() - 1000),
+        },
+      });
+
+      await expect(service.refresh(refreshToken)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('should retry a transaction after a write conflict', async () => {
+      const error = new Prisma.PrismaClientKnownRequestError(
+        'Transaction conflict',
+        {
+          code: 'P2034',
+          clientVersion: '7.10.1',
+        },
+      );
+
+      prismaMock.$transaction.mockRejectedValueOnce(error);
+
+      await expect(service.refresh(refreshToken)).resolves.toHaveProperty(
+        'accessToken',
+      );
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('should stop retrying after reaching the attempt limit', async () => {
+      const error = new Prisma.PrismaClientKnownRequestError(
+        'Transaction conflict',
+        {
+          code: 'P2034',
+          clientVersion: '7.10.1',
+        },
+      );
+
+      prismaMock.$transaction.mockRejectedValue(error);
+
+      await expect(service.refresh(refreshToken)).rejects.toMatchObject({
+        status: 503,
+      });
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(3);
+    });
   });
 });

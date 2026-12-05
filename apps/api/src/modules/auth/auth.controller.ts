@@ -17,6 +17,8 @@ import { LoginResponseDto } from './dto/login-response.dto.js';
 import { Public } from './decorators/public.decorator.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from './types/authenticated-request.type.js';
+import { RefreshDto } from './dto/refresh.dto.js';
+import { ApiServiceUnavailableResponse } from '@nestjs/swagger';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -79,5 +81,30 @@ export class AuthController {
   })
   async getMe(@CurrentUser() user: AuthenticatedUser): Promise<UserProfileDto> {
     return this.authService.getMe(user.userId);
+  }
+
+  @Public()
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Refresh authentication tokens',
+    description: 'Rotates the refresh token and issues a new access token.',
+  })
+  @ApiOkResponse({
+    description: 'Tokens successfully refreshed',
+    type: LoginResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid refresh token format',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid, expired or reused refresh token',
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Unable to refresh session',
+  })
+  async refresh(@Body() dto: RefreshDto): Promise<LoginResponseDto> {
+    return this.authService.refresh(dto.refreshToken);
   }
 }

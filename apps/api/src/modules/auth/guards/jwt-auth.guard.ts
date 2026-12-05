@@ -10,12 +10,14 @@ import { isUUID } from 'class-validator';
 
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import type { AuthenticatedRequest } from '../types/authenticated-request.type.js';
+import { SessionService } from '../services/session.service.js';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly jwtService: JwtService,
     private readonly reflector: Reflector,
+    private readonly sessionService: SessionService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -36,29 +38,40 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required');
     }
 
+    let payload: Record<string, unknown>;
+
     try {
-      const payload =
+      payload =
         await this.jwtService.verifyAsync<Record<string, unknown>>(token);
-
-      if (
-        !payload ||
-        typeof payload.sub !== 'string' ||
-        !isUUID(payload.sub) ||
-        typeof payload.sid !== 'string' ||
-        !isUUID(payload.sid) ||
-        typeof payload.exp !== 'number' ||
-        !Number.isFinite(payload.exp)
-      ) {
-        throw new UnauthorizedException();
-      }
-
-      request.user = {
-        userId: payload.sub,
-        sessionId: payload.sid,
-      };
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
+
+    if (
+      !payload ||
+      typeof payload.sub !== 'string' ||
+      !isUUID(payload.sub) ||
+      typeof payload.sid !== 'string' ||
+      !isUUID(payload.sid) ||
+      typeof payload.exp !== 'number' ||
+      !Number.isFinite(payload.exp)
+    ) {
+      throw new UnauthorizedException('Invalid access token');
+    }
+
+    const isSessionActive = await this.sessionService.isActive(
+      payload.sid,
+      payload.sub,
+    );
+
+    if (!isSessionActive) {
+      throw new UnauthorizedException('Session is no longer active');
+    }
+
+    request.user = {
+      userId: payload.sub,
+      sessionId: payload.sid,
+    };
 
     return true;
   }

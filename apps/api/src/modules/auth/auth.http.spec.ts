@@ -51,7 +51,17 @@ describe('Authentication HTTP', () => {
   };
 
   const prismaMock = {
+    $transaction: vi.fn(),
+
     session: {
+      create: vi.fn(),
+      findFirst: vi.fn(),
+      update: vi.fn(),
+    },
+
+    refreshToken: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
       create: vi.fn(),
     },
   };
@@ -101,9 +111,13 @@ describe('Authentication HTTP', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    prismaMock.session.create.mockResolvedValue({
+    prismaMock.session.findFirst.mockResolvedValue({
       id: sessionId,
     });
+
+    prismaMock.$transaction.mockImplementation(async (callback) =>
+      callback(prismaMock),
+    );
 
     usersMock.findById.mockResolvedValue(mockUser);
     usersMock.create.mockResolvedValue(mockUser);
@@ -298,5 +312,76 @@ describe('Authentication HTTP', () => {
       .get('/api/v1/auth/me')
       .set('Authorization', `Bearer ${token}`)
       .expect(401);
+  });
+
+  it('should reject access when the session is inactive', async () => {
+    prismaMock.session.findFirst.mockResolvedValue(null);
+
+    const token = await jwtService.signAsync({
+      sub: mockUser.id,
+      sid: sessionId,
+    });
+
+    await request(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+
+    expect(usersMock.findById).not.toHaveBeenCalled();
+  });
+
+  it('should reject an invalid refresh token format', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .send({
+        refreshToken: 'invalid-token',
+      })
+      .expect(400);
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('should reject an unknown refresh token', async () => {
+    prismaMock.refreshToken.findUnique.mockResolvedValue(null);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .send({
+        refreshToken: 'a'.repeat(43),
+      })
+      .expect(401);
+  });
+
+  it('should refresh tokens without an access token', async () => {
+    const refreshToken = 'a'.repeat(43);
+
+    prismaMock.refreshToken.findUnique.mockResolvedValue({
+      id: 'token-id',
+      usedAt: null,
+      session: {
+        id: sessionId,
+        userId: mockUser.id,
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken })
+      .expect(200);
+
+    expect(response.body.accessToken).toEqual(expect.any(String));
+
+    expect(response.body.refreshToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    expect(response.body.refreshToken).not.toBe(refreshToken);
+
+    const payload = await jwtService.verifyAsync(response.body.accessToken);
+
+    expect(payload.sub).toBe(mockUser.id);
+    expect(payload.sid).toBe(sessionId);
+
+    expect(response.headers['cache-control']).toBe('no-store');
   });
 });
