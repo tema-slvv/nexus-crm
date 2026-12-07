@@ -16,6 +16,7 @@ import {
   hashRefreshToken,
 } from '../utils/refresh-token.util.js';
 import { Prisma } from '../../../../generated/prisma/client.js';
+import type { TokenPair } from '../types/token-pair.type.js';
 
 @Injectable()
 export class SessionService {
@@ -24,7 +25,7 @@ export class SessionService {
     private readonly jwtService: JwtService,
   ) {}
 
-  async create(userId: string) {
+  async create(userId: string): Promise<TokenPair> {
     const sessionId = randomUUID();
 
     const refreshToken = generateRefreshToken();
@@ -56,10 +57,11 @@ export class SessionService {
     return {
       accessToken,
       refreshToken,
+      expiresAt,
     };
   }
 
-  async refresh(refreshToken: string) {
+  async refresh(refreshToken: string): Promise<TokenPair> {
     const tokenHash = hashRefreshToken(refreshToken);
 
     for (let attempt = 1; ; attempt++) {
@@ -162,6 +164,7 @@ export class SessionService {
         return {
           accessToken,
           refreshToken,
+          expiresAt: session.expiresAt,
         };
       },
       {
@@ -186,5 +189,23 @@ export class SessionService {
     });
 
     return session !== null;
+  }
+
+  async revokeByRefreshToken(refreshToken: string): Promise<void> {
+    const tokenHash = hashRefreshToken(refreshToken);
+
+    await this.prisma.session.updateMany({
+      where: {
+        revokedAt: null,
+        refreshTokens: {
+          some: {
+            tokenHash,
+          },
+        },
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
   }
 }

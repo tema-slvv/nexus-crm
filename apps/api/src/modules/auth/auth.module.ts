@@ -9,6 +9,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { ACCESS_TOKEN_TTL_SECONDS } from './constants/auth.constants.js';
 import { SessionService } from './services/session.service.js';
+import { CsrfGuard } from './guards/csrf.guard.js';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { SessionService } from './services/session.service.js';
     AuthService,
     PasswordService,
     SessionService,
+    CsrfGuard,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

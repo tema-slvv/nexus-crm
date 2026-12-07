@@ -17,8 +17,30 @@ import { LoginResponseDto } from './dto/login-response.dto.js';
 import { Public } from './decorators/public.decorator.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from './types/authenticated-request.type.js';
-import { RefreshDto } from './dto/refresh.dto.js';
 import { ApiServiceUnavailableResponse } from '@nestjs/swagger';
+import { Req, Res, UseGuards, UnauthorizedException } from '@nestjs/common';
+
+import {
+  ApiHeader,
+  ApiForbiddenResponse,
+  ApiCookieAuth,
+  ApiNoContentResponse,
+} from '@nestjs/swagger';
+
+import type { Request, Response } from 'express';
+
+import { CsrfGuard } from './guards/csrf.guard.js';
+
+import {
+  CSRF_HEADER_NAME,
+  CSRF_HEADER_VALUE,
+} from './constants/auth.constants.js';
+
+import {
+  setRefreshCookie,
+  clearRefreshCookie,
+  readRefreshCookie,
+} from './utils/refresh-cookie.util.js';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -47,11 +69,19 @@ export class AuthController {
 
   @Public()
   @Post('login')
-  @Header('Cache-Control', 'no-store')
+  @UseGuards(CsrfGuard)
   @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiHeader({
+    name: CSRF_HEADER_NAME,
+    required: true,
+    schema: {
+      type: 'string',
+      example: CSRF_HEADER_VALUE,
+    },
+  })
   @ApiOperation({
     summary: 'Authenticate user',
-    description: 'Authenticates a user using email and password.',
   })
   @ApiOkResponse({
     description: 'User successfully authenticated',
@@ -63,8 +93,20 @@ export class AuthController {
   @ApiUnauthorizedResponse({
     description: 'Invalid email or password',
   })
-  async login(@Body() dto: LoginDto): Promise<LoginResponseDto> {
-    return this.authService.login(dto);
+  @ApiForbiddenResponse({
+    description: 'CSRF protection failed',
+  })
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<LoginResponseDto> {
+    const tokens = await this.authService.login(dto);
+
+    setRefreshCookie(response, tokens.refreshToken, tokens.expiresAt);
+
+    return {
+      accessToken: tokens.accessToken,
+    };
   }
 
   @Get('me')
@@ -85,26 +127,86 @@ export class AuthController {
 
   @Public()
   @Post('refresh')
+  @UseGuards(CsrfGuard)
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
+  @ApiCookieAuth()
+  @ApiHeader({
+    name: CSRF_HEADER_NAME,
+    required: true,
+    schema: {
+      type: 'string',
+      example: CSRF_HEADER_VALUE,
+    },
+  })
   @ApiOperation({
     summary: 'Refresh authentication tokens',
-    description: 'Rotates the refresh token and issues a new access token.',
   })
   @ApiOkResponse({
     description: 'Tokens successfully refreshed',
     type: LoginResponseDto,
   })
-  @ApiBadRequestResponse({
-    description: 'Invalid refresh token format',
-  })
   @ApiUnauthorizedResponse({
     description: 'Invalid, expired or reused refresh token',
+  })
+  @ApiForbiddenResponse({
+    description: 'CSRF protection failed',
   })
   @ApiServiceUnavailableResponse({
     description: 'Unable to refresh session',
   })
-  async refresh(@Body() dto: RefreshDto): Promise<LoginResponseDto> {
-    return this.authService.refresh(dto.refreshToken);
+  async refresh(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<LoginResponseDto> {
+    const refreshToken = readRefreshCookie(request);
+
+    if (!refreshToken) {
+      throw new UnauthorizedException('Invalid or missing refresh token');
+    }
+
+    const tokens = await this.authService.refresh(refreshToken);
+
+    setRefreshCookie(response, tokens.refreshToken, tokens.expiresAt);
+
+    return {
+      accessToken: tokens.accessToken,
+    };
+  }
+
+  @Public()
+  @Post('logout')
+  @UseGuards(CsrfGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  @ApiHeader({
+    name: CSRF_HEADER_NAME,
+    required: true,
+    schema: {
+      type: 'string',
+      example: CSRF_HEADER_VALUE,
+    },
+  })
+  @ApiOperation({
+    summary: 'Logout from current session',
+    description: 'Revokes the session identified by the refresh cookie.',
+  })
+  @ApiNoContentResponse({
+    description: 'Session successfully terminated',
+  })
+  @ApiForbiddenResponse({
+    description: 'CSRF protection failed',
+  })
+  async logout(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    const refreshToken = readRefreshCookie(request);
+
+    if (refreshToken) {
+      await this.authService.logout(refreshToken);
+    }
+
+    clearRefreshCookie(response);
   }
 }

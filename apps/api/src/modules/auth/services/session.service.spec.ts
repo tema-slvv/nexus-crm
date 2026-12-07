@@ -21,6 +21,7 @@ describe('SessionService', () => {
     session: {
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       findFirst: vi.fn(),
     },
 
@@ -112,6 +113,8 @@ describe('SessionService', () => {
       sub: userId,
       sid: query.data.id,
     });
+
+    expect(result.expiresAt).toEqual(query.data.expiresAt);
   });
 
   it('should generate different refresh tokens for each session', async () => {
@@ -162,10 +165,16 @@ describe('SessionService', () => {
     });
 
     it('should rotate a valid refresh token', async () => {
+      const token = createToken();
+
+      prismaMock.refreshToken.findUnique.mockResolvedValue(token);
+
       const result = await service.refresh(refreshToken);
 
       expect(result.accessToken).toBe('fake-access-token');
       expect(result.refreshToken).not.toBe(refreshToken);
+
+      expect(result.expiresAt).toEqual(token.session.expiresAt);
 
       expect(prismaMock.refreshToken.update).toHaveBeenCalledExactlyOnceWith({
         where: { id: tokenId },
@@ -295,6 +304,82 @@ describe('SessionService', () => {
       });
 
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('revokeByRefreshToken', () => {
+    it('should revoke the session by refresh token hash', async () => {
+      const refreshToken = 'a'.repeat(43);
+
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      await service.revokeByRefreshToken(refreshToken);
+
+      expect(prismaMock.session.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          revokedAt: null,
+          refreshTokens: {
+            some: {
+              tokenHash: hashRefreshToken(refreshToken),
+            },
+          },
+        },
+        data: {
+          revokedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('should succeed when no active session is found', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 0,
+      });
+
+      await expect(
+        service.revokeByRefreshToken('a'.repeat(43)),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('isActive', () => {
+    const sessionId = '660e8400-e29b-41d4-a716-446655440000';
+
+    it('should return true for an active session', async () => {
+      prismaMock.session.findFirst.mockResolvedValue({
+        id: sessionId,
+      });
+
+      await expect(service.isActive(sessionId, userId)).resolves.toBe(true);
+
+      expect(prismaMock.session.findFirst).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          id: sessionId,
+          userId,
+          revokedAt: null,
+          expiresAt: {
+            gt: expect.any(Date),
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+    });
+
+    it('should return false when no active session is found', async () => {
+      prismaMock.session.findFirst.mockResolvedValue(null);
+
+      await expect(service.isActive(sessionId, userId)).resolves.toBe(false);
+    });
+
+    it('should propagate database errors', async () => {
+      const error = new Error('Database error');
+
+      prismaMock.session.findFirst.mockRejectedValue(error);
+
+      await expect(service.isActive(sessionId, userId)).rejects.toBe(error);
     });
   });
 });

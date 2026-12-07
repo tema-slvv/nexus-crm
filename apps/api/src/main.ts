@@ -2,15 +2,20 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common';
 import { setupSwagger } from './config/swagger.config.js';
+import cookieParser from 'cookie-parser';
+import { ConfigService } from '@nestjs/config';
+import { setupCors } from './config/cors.config.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  app.use(cookieParser());
+
   app.enableShutdownHooks();
 
-  app.enableCors({
-    origin: 'http://localhost:3000',
-  });
+  const configService = app.get(ConfigService);
+
+  setupCors(app, configService.getOrThrow<string>('FRONTEND_ORIGIN'));
 
   app.setGlobalPrefix('api/v1');
 

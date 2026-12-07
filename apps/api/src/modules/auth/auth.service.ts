@@ -4,7 +4,7 @@ import type { RegisterDto } from './dto/register.dto.js';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { SessionService } from './services/session.service.js';
 import type { LoginDto } from './dto/login.dto.js';
-import type { LoginResponseDto } from './dto/login-response.dto.js';
+import type { TokenPair } from './types/token-pair.type.js';
 import type { UserProfileDto } from './dto/user-profile.dto.js';
 
 @Injectable()
@@ -28,7 +28,7 @@ export class AuthService {
     return this.toUserProfile(user);
   }
 
-  async login(dto: LoginDto): Promise<LoginResponseDto> {
+  async login(dto: LoginDto): Promise<TokenPair> {
     const user = await this.usersService.findCredentialsByEmail(dto.email);
 
     const isPasswordValid = await this.passwordService.verifyForLogin(
@@ -53,8 +53,12 @@ export class AuthService {
     return this.toUserProfile(user);
   }
 
-  async refresh(refreshToken: string): Promise<LoginResponseDto> {
+  async refresh(refreshToken: string): Promise<TokenPair> {
     return this.sessionService.refresh(refreshToken);
+  }
+
+  async logout(refreshToken: string): Promise<void> {
+    await this.sessionService.revokeByRefreshToken(refreshToken);
   }
 
   private toUserProfile(user: UserProfileDto): UserProfileDto {
