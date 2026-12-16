@@ -62,6 +62,7 @@ describe('Authentication HTTP', () => {
     $transaction: vi.fn(),
 
     session: {
+      findMany: vi.fn(),
       create: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn(),
@@ -142,8 +143,154 @@ describe('Authentication HTTP', () => {
     jwtService = module.get(JwtService);
   });
 
+  describe('Session management', () => {
+    const otherSessionId = '770e8400-e29b-41d4-a716-446655440000';
+
+    let accessToken: string;
+
+    beforeEach(async () => {
+      accessToken = await jwtService.signAsync({
+        sub: mockUser.id,
+        sid: sessionId,
+      });
+    });
+
+    it('should return the current user sessions', async () => {
+      prismaMock.session.findMany.mockResolvedValue([
+        {
+          id: sessionId,
+          userAgent: 'Chrome on macOS',
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      ]);
+
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+
+      expect(response.body).toHaveLength(1);
+
+      expect(response.body[0]).toMatchObject({
+        id: sessionId,
+        userAgent: 'Chrome on macOS',
+        isCurrent: true,
+      });
+
+      expect(response.body[0]).not.toHaveProperty('refreshTokens');
+
+      expect(prismaMock.session.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: mockUser.id,
+            revokedAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('should reject session listing without authentication', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .expect(401);
+
+      expect(prismaMock.session.findMany).not.toHaveBeenCalled();
+    });
+
+    it('should revoke another session without clearing the current cookie', async () => {
+      const response = await request(app.getHttpServer())
+        .delete(`/api/v1/auth/sessions/${otherSessionId}`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(204);
+
+      expect(prismaMock.session.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: otherSessionId,
+            userId: mockUser.id,
+          }),
+        }),
+      );
+
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('should clear the cookie when revoking the current session', async () => {
+      const response = await request(app.getHttpServer())
+        .delete(`/api/v1/auth/sessions/${sessionId}`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(204);
+
+      expect(getRefreshCookie(response)).toMatch(/^nexus_refresh_token=;/);
+    });
+
+    it('should reject an invalid session UUID', async () => {
+      await request(app.getHttpServer())
+        .delete('/api/v1/auth/sessions/invalid-id')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(400);
+
+      expect(prismaMock.session.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should return 404 for an inaccessible session', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 0,
+      });
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/auth/sessions/${otherSessionId}`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(404);
+    });
+
+    it('should revoke all user sessions and clear the cookie', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/logout-all')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(204);
+
+      expect(prismaMock.session.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          userId: mockUser.id,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: expect.any(Date),
+        },
+      });
+
+      expect(getRefreshCookie(response)).toMatch(/^nexus_refresh_token=;/);
+    });
+
+    it('should reject logout all without authentication', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/logout-all')
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .expect(401);
+
+      expect(prismaMock.session.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should reject logout all without a CSRF header', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/logout-all')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(403);
+
+      expect(prismaMock.session.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
+    prismaMock.session.findMany.mockResolvedValue([]);
 
     prismaMock.session.create.mockResolvedValue({
       id: sessionId,

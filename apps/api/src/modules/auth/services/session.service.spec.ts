@@ -2,13 +2,12 @@ import { createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
 import { PrismaService } from '../../../database/prisma.service.js';
 import { SESSION_TTL_SECONDS } from '../constants/auth.constants.js';
 import { SessionService } from './session.service.js';
-import { UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '../../../../generated/prisma/client.js';
 import { hashRefreshToken } from '../utils/refresh-token.util.js';
+import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 
 describe('SessionService', () => {
   let service: SessionService;
@@ -19,6 +18,7 @@ describe('SessionService', () => {
     $transaction: vi.fn(),
 
     session: {
+      findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
@@ -35,6 +35,155 @@ describe('SessionService', () => {
   const jwtMock = {
     signAsync: vi.fn(),
   };
+
+  describe('session metadata', () => {
+    it('should store user agent when creating a session', async () => {
+      const userAgent = 'Chrome on macOS';
+
+      await service.create(userId, userAgent);
+
+      expect(prismaMock.session.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userAgent,
+          }),
+        }),
+      );
+    });
+
+    it('should limit user agent length to 512 characters', async () => {
+      await service.create(userId, 'a'.repeat(1000));
+
+      expect(prismaMock.session.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userAgent: 'a'.repeat(512),
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('findActiveSessions', () => {
+    const currentSessionId = '660e8400-e29b-41d4-a716-446655440000';
+
+    const otherSessionId = '770e8400-e29b-41d4-a716-446655440000';
+
+    it('should return active sessions and identify the current one', async () => {
+      const sessions = [
+        {
+          id: currentSessionId,
+          userAgent: 'Chrome on macOS',
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+        {
+          id: otherSessionId,
+          userAgent: null,
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      ];
+
+      prismaMock.session.findMany.mockResolvedValue(sessions);
+
+      const result = await service.findActiveSessions(userId, currentSessionId);
+
+      expect(result).toEqual([
+        {
+          ...sessions[0],
+          isCurrent: true,
+        },
+        {
+          ...sessions[1],
+          isCurrent: false,
+        },
+      ]);
+
+      expect(prismaMock.session.findMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          userId,
+          revokedAt: null,
+          expiresAt: {
+            gt: expect.any(Date),
+          },
+        },
+        select: {
+          id: true,
+          userAgent: true,
+          createdAt: true,
+          expiresAt: true,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      });
+    });
+
+    it('should return an empty array when no active sessions exist', async () => {
+      prismaMock.session.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.findActiveSessions(userId, currentSessionId),
+      ).resolves.toEqual([]);
+    });
+  });
+
+  describe('revokeSession', () => {
+    const sessionId = '660e8400-e29b-41d4-a716-446655440000';
+
+    it('should revoke an active session belonging to the user', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      await service.revokeSession(userId, sessionId);
+
+      expect(prismaMock.session.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          id: sessionId,
+          userId,
+          revokedAt: null,
+          expiresAt: {
+            gt: expect.any(Date),
+          },
+        },
+        data: {
+          revokedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('should reject a missing or inaccessible session', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 0,
+      });
+
+      await expect(
+        service.revokeSession(userId, sessionId),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('revokeAllSessions', () => {
+    it('should revoke all sessions belonging to the user', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({
+        count: 3,
+      });
+
+      await service.revokeAllSessions(userId);
+
+      expect(prismaMock.session.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          userId,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: expect.any(Date),
+        },
+      });
+    });
+  });
 
   beforeEach(async () => {
     vi.resetAllMocks();
@@ -90,6 +239,7 @@ describe('SessionService', () => {
         id: expect.any(String),
         userId,
         expiresAt: expect.any(Date),
+        userAgent: null,
         refreshTokens: {
           create: {
             tokenHash: expectedHash,

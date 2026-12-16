@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, Post } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
@@ -19,6 +19,9 @@ import { CurrentUser } from './decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from './types/authenticated-request.type.js';
 import { ApiServiceUnavailableResponse } from '@nestjs/swagger';
 import { Req, Res, UseGuards, UnauthorizedException } from '@nestjs/common';
+import { Delete, Param, ParseUUIDPipe } from '@nestjs/common';
+import { ApiNotFoundResponse, ApiParam } from '@nestjs/swagger';
+import { SessionResponseDto } from './dto/session-response.dto.js';
 
 import {
   ApiHeader,
@@ -98,9 +101,12 @@ export class AuthController {
   })
   async login(
     @Body() dto: LoginDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<LoginResponseDto> {
-    const tokens = await this.authService.login(dto);
+    const userAgent = request.get('user-agent');
+
+    const tokens = await this.authService.login(dto, userAgent);
 
     setRefreshCookie(response, tokens.refreshToken, tokens.expiresAt);
 
@@ -206,6 +212,109 @@ export class AuthController {
     if (refreshToken) {
       await this.authService.logout(refreshToken);
     }
+
+    clearRefreshCookie(response);
+  }
+
+  @Get('sessions')
+  @Header('Cache-Control', 'no-store')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get active user sessions',
+  })
+  @ApiOkResponse({
+    description: 'List of active sessions',
+    type: SessionResponseDto,
+    isArray: true,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Authentication required',
+  })
+  async getSessions(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<SessionResponseDto[]> {
+    return this.authService.getSessions(user.userId, user.sessionId);
+  }
+
+  @Delete('sessions/:id')
+  @UseGuards(CsrfGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  @ApiBearerAuth()
+  @ApiHeader({
+    name: CSRF_HEADER_NAME,
+    required: true,
+    schema: {
+      type: 'string',
+      example: CSRF_HEADER_VALUE,
+    },
+  })
+  @ApiOperation({
+    summary: 'Revoke a specific session',
+  })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    format: 'uuid',
+  })
+  @ApiNoContentResponse({
+    description: 'Session successfully revoked',
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid session ID',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Authentication required',
+  })
+  @ApiForbiddenResponse({
+    description: 'CSRF protection failed',
+  })
+  @ApiNotFoundResponse({
+    description: 'Active session not found',
+  })
+  async revokeSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' }))
+    sessionId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.authService.revokeSession(user.userId, sessionId);
+
+    if (sessionId === user.sessionId) {
+      clearRefreshCookie(response);
+    }
+  }
+
+  @Post('logout-all')
+  @UseGuards(CsrfGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  @ApiBearerAuth()
+  @ApiHeader({
+    name: CSRF_HEADER_NAME,
+    required: true,
+    schema: {
+      type: 'string',
+      example: CSRF_HEADER_VALUE,
+    },
+  })
+  @ApiOperation({
+    summary: 'Logout from all devices',
+  })
+  @ApiNoContentResponse({
+    description: 'All user sessions successfully revoked',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Authentication required',
+  })
+  @ApiForbiddenResponse({
+    description: 'CSRF protection failed',
+  })
+  async logoutAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.authService.logoutAll(user.userId);
 
     clearRefreshCookie(response);
   }

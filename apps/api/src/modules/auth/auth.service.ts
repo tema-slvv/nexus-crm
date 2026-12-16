@@ -6,6 +6,7 @@ import { SessionService } from './services/session.service.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { TokenPair } from './types/token-pair.type.js';
 import type { UserProfileDto } from './dto/user-profile.dto.js';
+import type { SessionResponseDto } from './dto/session-response.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -28,7 +29,7 @@ export class AuthService {
     return this.toUserProfile(user);
   }
 
-  async login(dto: LoginDto): Promise<TokenPair> {
+  async login(dto: LoginDto, userAgent?: string): Promise<TokenPair> {
     const user = await this.usersService.findCredentialsByEmail(dto.email);
 
     const isPasswordValid = await this.passwordService.verifyForLogin(
@@ -40,7 +41,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    return this.sessionService.create(user.id);
+    return this.sessionService.create(user.id, userAgent);
   }
 
   async getMe(userId: string): Promise<UserProfileDto> {
@@ -71,5 +72,20 @@ export class AuthService {
       emailVerifiedAt: user.emailVerifiedAt,
       createdAt: user.createdAt,
     };
+  }
+
+  async getSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<SessionResponseDto[]> {
+    return this.sessionService.findActiveSessions(userId, currentSessionId);
+  }
+
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    await this.sessionService.revokeSession(userId, sessionId);
+  }
+
+  async logoutAll(userId: string): Promise<void> {
+    await this.sessionService.revokeAllSessions(userId);
   }
 }

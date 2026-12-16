@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import {
 } from '../utils/refresh-token.util.js';
 import { Prisma } from '../../../../generated/prisma/client.js';
 import type { TokenPair } from '../types/token-pair.type.js';
+import { SessionResponseDto } from '../dto/session-response.dto.js';
 
 @Injectable()
 export class SessionService {
@@ -25,7 +27,7 @@ export class SessionService {
     private readonly jwtService: JwtService,
   ) {}
 
-  async create(userId: string): Promise<TokenPair> {
+  async create(userId: string, userAgent?: string): Promise<TokenPair> {
     const sessionId = randomUUID();
 
     const refreshToken = generateRefreshToken();
@@ -42,6 +44,7 @@ export class SessionService {
       data: {
         id: sessionId,
         userId,
+        userAgent: userAgent?.trim().slice(0, 512) || null,
         expiresAt,
         refreshTokens: {
           create: {
@@ -202,6 +205,69 @@ export class SessionService {
             tokenHash,
           },
         },
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+  }
+
+  async findActiveSessions(
+    userId: string,
+    currentSessionId: string,
+  ): Promise<SessionResponseDto[]> {
+    const sessions = await this.prisma.session.findMany({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: {
+          gt: new Date(),
+        },
+      },
+      select: {
+        id: true,
+        userAgent: true,
+        createdAt: true,
+        expiresAt: true,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return sessions.map((session) => ({
+      ...session,
+      isCurrent: session.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const now = new Date();
+
+    const result = await this.prisma.session.updateMany({
+      where: {
+        id: sessionId,
+        userId,
+        revokedAt: null,
+        expiresAt: {
+          gt: now,
+        },
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    if (result.count === 0) {
+      throw new NotFoundException('Active session not found');
+    }
+  }
+
+  async revokeAllSessions(userId: string): Promise<void> {
+    await this.prisma.session.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
       },
       data: {
         revokedAt: new Date(),

@@ -146,7 +146,10 @@ describe('AuthService', () => {
         'fake-password-hash',
       );
 
-      expect(sessionMock.create).toHaveBeenCalledExactlyOnceWith(mockUser.id);
+      expect(sessionMock.create).toHaveBeenCalledExactlyOnceWith(
+        mockUser.id,
+        undefined,
+      );
 
       expect(result).toEqual({
         accessToken: 'fake-access-token',
