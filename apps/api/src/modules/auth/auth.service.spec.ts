@@ -116,6 +116,7 @@ describe('AuthService', () => {
       ConflictException,
     );
   });
+
   describe('login', () => {
     const loginDto = {
       email: 'user@example.com',
