@@ -104,9 +104,10 @@ model Session {
   expiresAt DateTime
   revokedAt DateTime?
 
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String? @db.VarChar(512)
+
   refreshTokens RefreshToken[]
-  userAgent     String?        @db.VarChar(512)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
